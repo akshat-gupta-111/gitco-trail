@@ -27,7 +27,7 @@ jobs:
           gh api "$pr" > pr.json
           [[ $(jq -r .user.id pr.json) == $(jq -r .comment.user.id "$event") ]] || exit 0
           jq -e '.state=="open" and .base.ref=="main"' pr.json >/dev/null || exit 0
-          message="Changes requested. Only change the comparison in trail.py. Zero seats means no one can join."
+          message="Changes requested. Only change the comparison in trail.py. For this lesson use a strict greater-than comparison against zero. Keep the original spacing."
           gh api "$pr/files" > files.json
           if jq -e '.changed_files==1' pr.json >/dev/null && jq -e 'length==1 and .[0].filename=="trail.py" and .[0].status=="modified" and .[0].changes==2 and (.[0].patch|split("\n")|map(select(startswith("+")))==["+    return seats > 0"])' files.json >/dev/null; then
             message="Changes requested. Give your PR a clear title, then include Refs #1 and your unittest command in the description."
