@@ -1,0 +1,43 @@
+name: Trail Club review
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/gitco ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Review without running student code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOOK: ${{ secrets.GITCO_HOOK }}
+        run: |
+          set -eu
+          event="$GITHUB_EVENT_PATH"
+          code=$(jq -r '.comment.body' "$event" | tr -d '\r')
+          [[ "$code" =~ ^/gitco\ ([a-f0-9]{32})$ ]] || exit 0
+          ticket=${BASH_REMATCH[1]}
+          number=$(jq -r .issue.number "$event")
+          base="repos/$GITHUB_REPOSITORY"
+          pr="$base/pulls/$number"
+          gh api "$pr" > pr.json
+          [[ $(jq -r .user.id pr.json) == $(jq -r .comment.user.id "$event") ]] || exit 0
+          jq -e '.state=="open" and .base.ref=="main"' pr.json >/dev/null || exit 0
+          message="Changes requested. Only change the comparison in trail.py. Zero seats means no one can join."
+          gh api "$pr/files" > files.json
+          if jq -e '.changed_files==1' pr.json >/dev/null && jq -e 'length==1 and .[0].filename=="trail.py" and .[0].status=="modified" and .[0].changes==2 and (.[0].patch|split("\n")|map(select(startswith("+")))==["+    return seats > 0"])' files.json >/dev/null; then
+            message="Changes requested. Give your PR a clear title, then include Refs #1 and your unittest command in the description."
+            if jq -e '(.title|length)>=10 and (.body|contains("Refs #1") and contains("unittest")) and .draft==false' pr.json >/dev/null; then
+              sha=$(jq -r .head.sha pr.json)
+              [[ $(gh api "$pr" --jq .head.sha) == "$sha" ]] || exit 1
+              jq -c --arg ticket "$ticket" '{ticket:$ticket,number,login:.user.login,sha:.head.sha}' pr.json | curl -fsS --retry 2 -H "Authorization: Bearer $HOOK" -H 'Content-Type: application/json' --data-binary @- https://gitco.vercel.app/api/journey > result.json
+              message="Practice accepted! The seat check and PR description match the rules. Closing without merging so others can practice too."
+              if ! jq -e '.linked' result.json >/dev/null; then message="Changes requested. Copy your current review comment from Gitco to link your progress."; fi
+            fi
+          fi
+          gh api "$base/issues/$number/comments" -f body="$message" --silent
+          if [[ "$message" == "Practice accepted!"* ]]; then gh api "$pr" -X PATCH -f state=closed --silent; fi
